@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-
 import torch
 
 from config import Config, is_teacher
@@ -134,20 +133,19 @@ class ImageSampleGaussianInitializer:
         )
 
 
-class RandomImageSampleGaussianInitializer:
+class BestInitializer:
+    """终极答案：纯随机位置 + 图像色彩 + 安全初始值"""
     def __init__(self, config: Config) -> None:
         self.config = config
 
     def initialize(self, model: Gaussian2DModel, target_image: torch.Tensor | None = None) -> None:
-        if target_image is None:
-            RandomGaussianInitializer(self.config).initialize(model, target_image=None)
-            return
-
         num_gaussians = model.num_gaussians
         device = model.center_raw.device
 
+
         center_init = torch.rand(num_gaussians, 2, device=device)
         
+
         sigma_init = 0.01 + 0.01 * torch.rand(num_gaussians, 1, device=device)
         scale_init = sigma_init.repeat(1, 2)
         
@@ -157,8 +155,12 @@ class RandomImageSampleGaussianInitializer:
         alpha_value = 0.2 if self.config.model.use_alpha else 1.0
         alpha_init = torch.full((num_gaussians, 1), alpha_value, device=device)
 
-        sampled = _bilinear_sample(target_image.to(device), center_init)
-        color_init = (sampled + 0.02 * torch.randn_like(sampled)).clamp(0.05, 0.95)
+
+        if target_image is not None:
+            sampled = _bilinear_sample(target_image.to(device), center_init)
+            color_init = sampled.clamp(0.05, 0.95)
+        else:
+            color_init = 0.5 + 0.3 * torch.randn(num_gaussians, 3, device=device)
 
         model.set_raw_parameters(
             center_raw=inverse_sigmoid(center_init),
@@ -172,8 +174,8 @@ class RandomImageSampleGaussianInitializer:
 def build_initializer(config: Config):
     name = config.initializer.name
 
-    if name == "random_image_sample":
-        return RandomImageSampleGaussianInitializer(config)
+    if name == "best":
+        return BestInitializer(config)
     if name == "random":
         return RandomGaussianInitializer(config)
     if name == "grid":
